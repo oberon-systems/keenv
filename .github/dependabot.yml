@@ -1,5 +1,5 @@
 # Weekly update pull requests for the Python requirements, the pre-commit hooks
-# and the GitHub Actions; minor and patch updates of one ecosystem are grouped.
+# and the GitHub Actions; version updates wait 14 days after a release.
 version: 2
 
 updates:
@@ -7,26 +7,39 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: "[build][deps]"
     groups:
       pip:
         update-types: [minor, patch]
+    # wyld-cz requires commitizen <5; the hook rev and wyld-cz move with it by hand.
+    ignore:
+      - dependency-name: commitizen
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: pre-commit
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: "[build][deps]"
     groups:
       pre-commit:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*commitizen*"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: "[build][deps]"
     groups:
