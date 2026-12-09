@@ -3,6 +3,8 @@ name = "keenv"
 version = "0.6.1"
 description = "Run a command with secrets pulled from a KeePass database into its environment"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "zombig", email = "me@zombig.name" }
 ]
@@ -24,7 +26,6 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS :: MacOS X",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
