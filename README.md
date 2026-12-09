@@ -1,5 +1,14 @@
 # keenv
 
+[![Linux](https://github.com/oberon-systems/keenv/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/linux.yml)
+[![macOS](https://github.com/oberon-systems/keenv/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/macos.yml)
+[![Windows](https://github.com/oberon-systems/keenv/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/windows.yml)
+[![Checks](https://github.com/oberon-systems/keenv/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/checks.yml)
+[![Security](https://github.com/oberon-systems/keenv/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/security.yml)
+[![PyPI](https://img.shields.io/pypi/v/keenv)](https://pypi.org/project/keenv/)
+[![Python](https://img.shields.io/pypi/pyversions/keenv)](https://pypi.org/project/keenv/)
+[![License](https://img.shields.io/pypi/l/keenv)](LICENSE)
+
 `keenv` puts secrets from a [KeePass](https://keepass.info/) database into one
 command and nowhere else: into its environment with `keenv run`, or into an
 in-memory config it reads through a pipe with `keenv conf`. The values never

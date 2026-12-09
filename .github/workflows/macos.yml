@@ -1,0 +1,21 @@
+name: macOS
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: macos-latest
+      pythons: '["3.10", "3.14"]'

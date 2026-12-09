@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner to test on
+        required: true
+        type: string
+      pythons:
+        description: The Python versions to test, as a JSON list
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(inputs.pythons) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        run: pip install -e . pytest hypothesis
+
+      - name: Test
+        run: pytest -q

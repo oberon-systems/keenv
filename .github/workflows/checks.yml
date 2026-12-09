@@ -1,4 +1,4 @@
-name: Test
+name: Checks
 
 on:
   push:
@@ -10,55 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: test-${{ github.ref }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - ubuntu-24.04
-          - macos-latest
-          - windows-latest
-        python:
-          - '3.10'
-          - '3.11'
-          - '3.12'
-          - '3.13'
-          - '3.14'
-        exclude:
-          - os: macos-latest
-            python: '3.11'
-          - os: macos-latest
-            python: '3.12'
-          - os: macos-latest
-            python: '3.13'
-          - os: windows-latest
-            python: '3.11'
-          - os: windows-latest
-            python: '3.12'
-          - os: windows-latest
-            python: '3.13'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: Install
-        run: pip install -e . pytest hypothesis
-
-      - name: Test
-        run: pytest -q
-
   lint:
     name: Lint
     runs-on: ubuntu-24.04
