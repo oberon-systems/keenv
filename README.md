@@ -259,6 +259,53 @@ Ctrl-C at the master password or the PIN ends the run on one line, not on a
 traceback, and an agent that had been forked but never filled is dropped with
 it.
 
+### Diagnosing a setup
+
+`keenv doctor` looks for what would make a run fail, without opening the
+database and without asking for anything. It takes the same `-c`, `-e`,
+`--vault`, `--keyfile` and `--ask-password` as `check`:
+
+```bash
+keenv doctor
+```
+
+Expected output, for a setup with `ttl` and no agent up yet:
+
+```text
+ok   python   3.12.3
+ok   config   2 variables, 2 from the database
+ok   vault    /home/you/Dropbox/oberon.kdbx
+ok   format   KDBX 4.1
+ok   ttl      300s
+ok   runtime  /run/user/1000/keenv
+ok   agent    not running
+```
+
+Each line is `ok`, `warn` or `FAIL`. The checks:
+
+| Check | Fails when | Warns when |
+| :--- | :--- | :--- |
+| `config` | `keenv.yaml` or a `.env` does not parse, or there is nothing to resolve | |
+| `vault` | no database is named while a reference needs one, or it is missing or unreadable | |
+| `format` | the file is not KDBX 3 or 4, read from its header without the password | |
+| `key file` | it is missing or unreadable | other users can read it |
+| `ttl` | | it does nothing: on Windows, or beside a key file without `ask_password` |
+| `runtime` | the agent would refuse its directory as unsafe | there is no `XDG_RUNTIME_DIR` |
+| `agent` | its lock file is not yours or is a link | it is too busy to answer, or a stale lock file is left |
+| `platform` | | `mlockall` is refused, or on macOS, where the agent has fewer protections |
+
+`doctor` changes nothing: a stale lock file is reported and left for the next
+run to clear. It exits `1` when any line is `FAIL` and `0` otherwise, so it
+fits in a script or a CI job.
+
+`--resolve` goes one step further and opens the database the way `check`
+does, asking for the master password or the PIN. Each reference is then
+reported by its length, never by its value:
+
+```bash
+keenv doctor --resolve
+```
+
 ### Colour
 
 `keenv` colours what it says in [Solarized](https://ethanschoonover.com/solarized/)

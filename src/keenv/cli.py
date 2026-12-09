@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import agent, conf, paint, windows
+from . import agent, conf, doctor, paint, windows
 from .config import (
     DEFAULT_CONFIG,
     DEFAULT_ENV,
@@ -43,6 +43,7 @@ ACTIONS = (
     ('run', 'run a command with the resolved environment'),
     ('check', 'resolve every reference and report, without the values'),
     ('lock', 'forget the master password remembered for this database'),
+    ('doctor', 'find what would go wrong, without opening the database'),
 )
 
 
@@ -86,6 +87,11 @@ def _parser() -> argparse.ArgumentParser:
                  f'(default: env_files in keenv.yaml, then {DEFAULT_ENV})',
         )
         _database_flags(sub)
+
+    subparsers.choices['doctor'].add_argument(
+        '--resolve', action='store_true',
+        help='open the database as check does and resolve every reference',
+    )
 
     sub = subparsers.add_parser(
         'conf', help='run a command on a config rendered into memory only',
@@ -324,6 +330,30 @@ def _check(plan: Plan) -> int:
     return 0
 
 
+def _resolved(plan: Plan) -> list[doctor.Finding]:
+    """Each reference resolved, by length only, or the one that failed."""
+    try:
+        resolved = _resolve(plan, spawning=False)
+    except ValueError as exc:
+        return [doctor.Finding(doctor.FAIL, 'resolve', str(exc))]
+    return [
+        doctor.Finding(doctor.OK, name, f'{len(resolved[name])} chars')
+        for name, value in plan.bindings.items()
+        if isinstance(value, Reference)
+    ]
+
+
+def _doctor(options: argparse.Namespace) -> int:
+    findings, plan = doctor.examine(
+        options.config, options.env, options.vault, options.keyfile,
+        options.ask_password,
+    )
+    if options.resolve and plan is not None and not doctor.failed(findings):
+        findings += _resolved(plan)
+    doctor.report(findings)
+    return 1 if doctor.failed(findings) else 0
+
+
 def _conf(template_path: Path, vault: Path | None, keyfile: Path | None,
           ask: bool, command: list[str]) -> int:
     """Render the template and become the command, with no PIN."""
@@ -365,6 +395,8 @@ def _windows(options: argparse.Namespace, given: list[str],
         print(paint.good('keenv: no agents on Windows, nothing to drop',
                          sys.stdout))
         return 0
+    if options.action == 'doctor':
+        return _doctor(options)
 
     plan_arguments = (
         options.config, options.env, options.vault, options.keyfile,
@@ -409,6 +441,9 @@ def main(argv: list[str] | None = None) -> int:
                 options.template, options.vault, options.keyfile,
                 options.ask_password, command,
             )
+
+        if options.action == 'doctor':
+            return _doctor(options)
 
         plan = build(
             options.config, options.env, options.vault, options.keyfile,

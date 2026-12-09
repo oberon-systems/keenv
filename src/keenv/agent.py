@@ -93,15 +93,20 @@ def _unlink(*targets: Path) -> None:
             pass
 
 
+def lock_memory() -> bool:
+    """Keep every page of this process out of swap, where the limits allow."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        return libc.mlockall(MCL_CURRENT | MCL_FUTURE) == 0
+    except (OSError, AttributeError):
+        return False
+
+
 def _harden() -> None:
     """Keep the blob out of core dumps, out of ptrace and out of swap."""
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     hide()
-    try:
-        libc = ctypes.CDLL(None, use_errno=True)
-        libc.mlockall(MCL_CURRENT | MCL_FUTURE)
-    except (OSError, AttributeError):
-        pass
+    lock_memory()
 
 
 class _State:
@@ -154,6 +159,9 @@ def _handle(state: _State, request: dict) -> tuple[dict, bool]:
     if action == 'ok':
         state.touch()
         return {'ok': True}, False
+
+    if action == 'held':
+        return {'held': state.blob is not None}, False
 
     if action == 'fail':
         return {'ok': True}, state.failed()
@@ -307,6 +315,10 @@ class Client:
             return None
         return bytes.fromhex(reply['salt']), bytes.fromhex(reply['blob'])
 
+    def held(self) -> bool:
+        """Whether the agent holds a password, without handing it over."""
+        return bool(self._call({'op': 'held'}).get('held'))
+
     def ok(self) -> None:
         self._call({'op': 'ok'})
 
@@ -397,6 +409,40 @@ def connect(vault: Path) -> Client | None:
         if time.monotonic() >= deadline:
             return None
         time.sleep(POLL)
+
+
+def status(vault: Path) -> str:
+    """What connect() would find, without waiting or clearing anything.
+
+    One of none, starting, empty, holding, busy or stale. A runtime
+    directory or lock file keenv refuses raises ValueError, as connect() does.
+    """
+    lock_path, sock_path = paths(vault)
+    handle = _open_lock(lock_path)
+    if handle is None:
+        return 'none'
+    try:
+        answered = _probe(sock_path)
+        if answered is None:
+            return 'busy'
+        if answered:
+            try:
+                return 'holding' if Client(sock_path).held() else 'empty'
+            except Gone:
+                return 'none'
+            except ValueError:
+                # An agent of an older keenv, which has no `held` to answer.
+                return 'running'
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 'starting'
+        info = os.fstat(handle)
+        if info.st_size == 0 and time.time() - info.st_mtime < GRACE:
+            return 'starting'
+        return 'stale'
+    finally:
+        os.close(handle)
 
 
 def _detach() -> None:
