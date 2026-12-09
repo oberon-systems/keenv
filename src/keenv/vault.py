@@ -323,15 +323,24 @@ class Vault:
                 f'{self._elsewhere(reference.path[-1])}',
             )
 
+        where = '/'.join(reference.path)
+        twins = self._database.find_entries(
+            title=entry.title, group=entry.group, recursive=False,
+        ) if entry.title is not None else []
+        if len(twins or []) > 1:
+            raise ValueError(
+                f'{self.path}: {len(twins)} entries at {where}; keenv will '
+                'not guess which one is meant, so rename all but one',
+            )
+
+        # pykeepass gives None for a field that is there but empty.
         attribute = PROPERTIES.get(reference.field)
         if attribute is not None:
             value = getattr(entry, attribute)
+        elif reference.field in entry.custom_properties:
+            value = entry.custom_properties[reference.field]
         else:
-            value = entry.get_custom_property(reference.field)
-
-        if value is None:
             raise ValueError(
-                f'{self.path}: entry {"/".join(reference.path)} '
-                f'has no {reference.field} field',
+                f'{self.path}: entry {where} has no {reference.field} field',
             )
-        return str(value)
+        return '' if value is None else str(value)
