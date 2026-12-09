@@ -278,8 +278,12 @@ class Vault:
                 keyfile=str(keyfile) if keyfile else None,
             )
         except CredentialsError as exc:
+            hint = ''
+            if keyfile is not None and password is None:
+                hint = ('; if the database wants a master password as well, '
+                        'set ask_password or pass --ask-password')
             raise WrongCredentials(
-                f'{path}: wrong master password or key file',
+                f'{path}: wrong master password or key file{hint}',
             ) from exc
         self.path = path
 

@@ -356,3 +356,20 @@ def test_a_refused_runtime_directory_runs_without_the_agent(
     runtime.chmod(0o777)
     assert cli._open(Settings(database, None, TTL), True) == 'opened'
     assert opened == [None]
+
+
+def test_a_key_file_and_a_password_use_the_agent(runtime, database, opened,
+                                                 monkeypatch, tmp_path):
+    _answers(monkeypatch)
+    keyfile = tmp_path / 'unlock.keyx'
+    settings = Settings(database, keyfile, TTL, True)
+    try:
+        assert cli._open(settings, True) == 'opened'
+        monkeypatch.setattr(
+            cli, 'prompt_password',
+            lambda path: pytest.fail('asked for the password again'),
+        )
+        assert cli._open(settings, True) == 'opened'
+        assert opened == [PASSWORD, PASSWORD]
+    finally:
+        agent.lock(database)

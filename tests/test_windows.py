@@ -71,7 +71,8 @@ def test_ttl_opens_the_database_without_an_agent(
         'keenv.cli.agent.connect', lambda path: pytest.fail('agent touched'),
     )
     monkeypatch.setattr(
-        'keenv.cli.Vault', lambda path, keyfile: opened.append(path),
+        'keenv.cli.Vault',
+        lambda path, keyfile, password=None: opened.append(path),
     )
     cli._open(cli.Settings(tmp_path / 'oberon.kdbx', None, 60), True)
     assert opened == [tmp_path / 'oberon.kdbx']

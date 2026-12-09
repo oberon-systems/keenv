@@ -30,7 +30,12 @@ EXPANSION = re.compile(
 # `# keenv: vault ~/oberon.kdbx` - a plain comment to whatever else reads it.
 DIRECTIVE = re.compile(r'^\s*#\s*keenv:\s*(\S*)\s*(.*?)\s*$')
 
-DIRECTIVES = ('vault', 'keyfile', 'ttl')
+DIRECTIVES = ('vault', 'keyfile', 'ttl', 'ask_password')
+
+SWITCHES = {
+    'yes': True, 'true': True, 'on': True, '1': True,
+    'no': False, 'false': False, 'off': False, '0': False,
+}
 
 # The ceiling is deliberate: a remembered master password is a liability
 # that grows with the time it is kept, so the choice is not left open.
@@ -59,11 +64,19 @@ def parse_ttl(value: str | int) -> int:
     return seconds
 
 
+def parse_switch(value: str) -> bool:
+    """Read yes or no, in any of the usual spellings."""
+    try:
+        return SWITCHES[value.strip().lower()]
+    except KeyError:
+        raise ValueError(f'not yes or no: {value!r}') from None
+
+
 def directive(
     match: re.Match[str],
     known: tuple[str, ...] = DIRECTIVES,
-) -> tuple[str, Path | int]:
-    """Read one `# keenv:` line: a path, or for ttl a duration."""
+) -> tuple[str, Path | int | bool]:
+    """Read one `# keenv:` line: a path, a duration for ttl, yes or no."""
     name, value = match.group(1), match.group(2)
     if name not in known:
         raise ValueError(
@@ -71,10 +84,14 @@ def directive(
             f'only {", ".join(known)} are known',
         )
     if not value:
-        kind = 'duration' if name == 'ttl' else 'path'
+        kind = {'ttl': 'duration', 'ask_password': 'yes or no'}.get(
+            name, 'path',
+        )
         raise ValueError(f'keenv directive {name} needs a {kind}')
     if name == 'ttl':
         return name, parse_ttl(value)
+    if name == 'ask_password':
+        return name, parse_switch(value)
     return name, Path(value).expanduser()
 
 
@@ -102,6 +119,7 @@ class ConfigFile(BaseModel):
     vault: Path | None = None
     keyfile: Path | None = None
     ttl: int = 0
+    ask_password: bool = False
     env_files: list[Path] = []
     env: dict[str, EntrySpec] = {}
 
@@ -122,11 +140,16 @@ class ConfigFile(BaseModel):
 
 
 class Settings(NamedTuple):
-    """Which database to open, how, and how long to remember it."""
+    """Which database to open, how, and how long to remember it.
+
+    ask_password: the database wants the master password as well as the
+    key file, which on its own would be taken to be enough.
+    """
 
     vault: Path | None
     keyfile: Path | None
     ttl: int = 0
+    ask_password: bool = False
 
 
 class Plan(NamedTuple):
@@ -203,14 +226,16 @@ def load_config(path: Path) -> Plan:
         for name, spec in config.env.items()
     }
     origins = {name: str(path) for name in bindings}
-    settings = Settings(config.vault, config.keyfile, config.ttl)
+    settings = Settings(
+        config.vault, config.keyfile, config.ttl, config.ask_password,
+    )
     return Plan(settings, bindings, origins, tuple(config.env_files))
 
 
 def read_env(
     path: Path,
     known: dict[str, Binding] | None = None,
-) -> tuple[dict[str, Binding], dict[str, Path | int]]:
+) -> tuple[dict[str, Binding], dict[str, Path | int | bool]]:
     """Read a .env: its variables, and its `# keenv:` directives.
 
     ${NAME} expands, keenv:// resolves, the rest is literal. `known` is what
@@ -221,7 +246,7 @@ def read_env(
 
     known = known or {}
     bindings: dict[str, Binding] = {}
-    directives: dict[str, Path | int] = {}
+    directives: dict[str, Path | int | bool] = {}
     text = path.read_text(encoding='utf-8')
     for number, line in enumerate(text.splitlines(), 1):
         try:
@@ -263,16 +288,17 @@ def overlay(
     settings: Settings,
     vault: Path | None = None,
     keyfile: Path | None = None,
+    ask_password: bool = False,
 ) -> Settings:
     """Lay the environment over a file's settings, and the flags over both."""
-    return Settings(
-        vault
+    return settings._replace(
+        vault=vault
         or _expand(os.environ.get('KEENV_VAULT'))
         or settings.vault,
-        keyfile
+        keyfile=keyfile
         or _expand(os.environ.get('KEENV_KEYFILE'))
         or settings.keyfile,
-        settings.ttl,
+        ask_password=ask_password or settings.ask_password,
     )
 
 
@@ -281,6 +307,7 @@ def build(
     env_paths: list[Path] | None = None,
     vault: Path | None = None,
     keyfile: Path | None = None,
+    ask_password: bool = False,
 ) -> Plan:
     """Merge the layers. A .env beats keenv.yaml, the flags beat both.
 
@@ -292,7 +319,7 @@ def build(
     origins = dict(plan.origins)
 
     from_env: dict[str, Binding] = {}
-    directives: dict[str, Path | int] = {}
+    directives: dict[str, Path | int | bool] = {}
     for path in env_paths or plan.env_files or (DEFAULT_ENV,):
         layer, found = read_env(path, from_env)
         from_env.update(layer)
@@ -301,6 +328,6 @@ def build(
     bindings.update(from_env)
 
     settings = overlay(
-        plan.settings._replace(**directives), vault, keyfile,
+        plan.settings._replace(**directives), vault, keyfile, ask_password,
     )
     return Plan(settings, bindings, origins, plan.env_files)

@@ -12,7 +12,7 @@ from .uri import is_reference, parse
 if sys.platform != 'win32':
     import fcntl
 
-DIRECTIVES = ('vault', 'keyfile')
+DIRECTIVES = ('vault', 'keyfile', 'ask_password')
 
 # Where the command reads its config, as `find -exec` and `xargs` mark theirs.
 PLACEHOLDER = '{}'
@@ -69,11 +69,11 @@ def _key(number: int) -> str:
     return f'line {number}'
 
 
-def _directive(match: re.Match[str]) -> tuple[str, Path]:
+def _directive(match: re.Match[str]) -> tuple[str, Path | bool]:
     if match.group(1) == 'ttl':
         raise ValueError('ttl: keenv conf never remembers the master password')
     name, value = directive(match, DIRECTIVES)
-    return name, cast(Path, value)
+    return name, cast(Path | bool, value)
 
 
 def load(path: Path) -> Template:
@@ -82,7 +82,7 @@ def load(path: Path) -> Template:
         raise ValueError(f'template not found: {path}')
 
     lines = path.read_text(encoding='utf-8').splitlines()
-    found: dict[str, Path] = {}
+    found: dict[str, Path | bool] = {}
     bindings: dict[str, Binding] = {}
     for number, line in enumerate(lines, 1):
         try:
@@ -98,7 +98,11 @@ def load(path: Path) -> Template:
     if not bindings:
         raise ValueError(f'{path}: no keenv:// lines, nothing to render')
 
-    settings = Settings(found.get('vault'), found.get('keyfile'))
+    settings = Settings(
+        cast(Path | None, found.get('vault')),
+        cast(Path | None, found.get('keyfile')),
+        ask_password=bool(found.get('ask_password', False)),
+    )
     origins = dict.fromkeys(bindings, str(path))
     return Template(settings, bindings, origins, lines)
 

@@ -184,6 +184,7 @@ The layers apply in this order, each one overriding the last:
 | `.env` | `env_files:`, then `-e`, default `./.env` |
 | the database path | `vault:`, `# keenv: vault`, `KEENV_VAULT`, `--vault` |
 | the key file path | `keyfile:`, `# keenv: keyfile`, `KEENV_KEYFILE`, `--keyfile` |
+| a password as well as the key file | `ask_password:`, `# keenv: ask_password`, `--ask-password` |
 | the agent's TTL | `ttl:`, then `# keenv: ttl` |
 
 A file that is not there is an empty layer, not an error. Having nothing to
@@ -196,8 +197,16 @@ any other `# keenv:` directive is an error:
 ```text
 # keenv: vault ~/Dropbox/oberon.kdbx
 # keenv: keyfile ~/oberon.keyx
+# keenv: ask_password yes
 # keenv: ttl 0
 ```
+
+A key file on its own is taken to open the database, so `keenv` asks for no
+password. A database that wants both, as KeePassXC sets one up when you add a
+key file to a password, needs `ask_password: true` in `keenv.yaml`,
+`# keenv: ask_password yes` in a `.env`, or `--ask-password`. A directive
+takes `yes`, `no`, `true`, `false`, `on` or `off`, and the flag only ever
+turns it on.
 
 `ttl` is read from `keenv.yaml` and from a `.env`, and nowhere else. It has no
 flag and no environment variable, so nothing outside the files you can see
@@ -387,7 +396,10 @@ Two things this does not protect against, said outright:
 
 A key file is a different trade and needs none of this. It already opens the
 database without a prompt, so `ttl` does nothing alongside one, and `keenv`
-says so rather than starting an agent that would hold nothing.
+says so rather than starting an agent that would hold nothing. With
+`ask_password` set, the key file is only half the key: the agent remembers the
+master password as it would without one, and every run still reads the key
+file.
 
 The whole threat model - what is protected, from whom, and what is not - is
 in [SECURITY.md](SECURITY.md#threat-model).
@@ -435,10 +447,12 @@ may contain spaces and could not be told apart from the rest of the line.
 Nothing else in the template is expanded either, so a `$` stays a `$`.
 
 The template carries its own settings. `# keenv: vault` and `# keenv: keyfile`
-name the database and the key file, and are cut out of what the command gets.
+name the database and the key file, `# keenv: ask_password yes` asks for the
+master password as well, and all three are cut out of what the command gets.
 `keenv.yaml` and `.env` are not read. `KEENV_VAULT`, `KEENV_KEYFILE`,
-`--vault` and `--keyfile` override the template in the same order as they
-override `keenv.yaml`. Any other `# keenv:` directive is an error.
+`--vault`, `--keyfile` and `--ask-password` override the template in the same
+order as they override `keenv.yaml`. Any other `# keenv:` directive is an
+error.
 
 There is no PIN and no agent here. A command such as a VPN is brought up once
 for a long session, so `keenv conf` asks for the master password, or opens the

@@ -56,6 +56,11 @@ def _database_flags(sub: argparse.ArgumentParser) -> None:
         help='key file for the database',
     )
     sub.add_argument(
+        '--ask-password', action='store_true',
+        help='ask for the master password even with a key file, for a '
+             'database that wants both',
+    )
+    sub.add_argument(
         '--no-color', action='store_true',
         help='print without colour, as a pipe or NO_COLOR already does',
     )
@@ -191,31 +196,37 @@ def _fill(path: Path, keyfile: Path | None,
         raise
 
 
-def _unlock(path: Path, keyfile: Path | None, ttl: int) -> Vault:
+def _plain(path: Path, keyfile: Path | None, ask: bool) -> Vault:
+    """Open without the agent, asking for a password the key file needs."""
+    password = prompt_password(path) if ask and keyfile is not None else None
+    return Vault(path, keyfile, password)
+
+
+def _unlock(path: Path, keyfile: Path | None, ttl: int, ask: bool) -> Vault:
     """Fork an empty agent and fill it, dropping it again if that fails.
 
     The agent is forked first and empty, so the plaintext password is
     never in its address space, not even inherited across the fork.
     """
     if not agent.spawn(path, ttl):
-        return Vault(path, keyfile)
+        return _plain(path, keyfile, ask)
 
     client = agent.connect(path)
     if client is None:
-        return Vault(path, keyfile)
+        return _plain(path, keyfile, ask)
 
     return _fill(path, keyfile, client)
 
 
 def _open(settings: Settings, spawning: bool) -> Vault:
     """Open the database, through the agent when the config asks for it."""
-    path, keyfile, ttl = settings
+    path, keyfile, ttl, ask = settings
     if not ttl:
-        return Vault(path, keyfile)
+        return _plain(path, keyfile, ask)
     if WINDOWS:
         paint.warn('keenv: ttl does nothing on Windows, which has no agent')
-        return Vault(path, keyfile)
-    if keyfile is not None:
+        return _plain(path, keyfile, ask)
+    if keyfile is not None and not ask:
         paint.warn(
             'keenv: ttl does nothing while a key file opens the database',
         )
@@ -225,7 +236,7 @@ def _open(settings: Settings, spawning: bool) -> Vault:
         client = agent.connect(path)
     except ValueError as exc:
         paint.warn(f'keenv: no agent, {exc}')
-        return Vault(path, keyfile)
+        return _plain(path, keyfile, ask)
 
     try:
         if client is not None:
@@ -234,13 +245,13 @@ def _open(settings: Settings, spawning: bool) -> Vault:
                 return vault
 
         if not spawning:
-            return Vault(path, keyfile)
+            return _plain(path, keyfile, ask)
         if client is not None:
             return _fill(path, keyfile, client)
-        return _unlock(path, keyfile, ttl)
+        return _unlock(path, keyfile, ttl, ask)
     except agent.Gone as exc:
         paint.warn(f'keenv: {exc}')
-        return Vault(path, keyfile)
+        return _plain(path, keyfile, ask)
 
 
 def _resolve(plan: Plan, spawning: bool = True) -> dict[str, str]:
@@ -314,12 +325,12 @@ def _check(plan: Plan) -> int:
 
 
 def _conf(template_path: Path, vault: Path | None, keyfile: Path | None,
-          command: list[str]) -> int:
+          ask: bool, command: list[str]) -> int:
     """Render the template and become the command, with no PIN."""
     hide()
     command = conf.place(command)
     template = conf.load(template_path.expanduser())
-    settings = overlay(template.settings, vault, keyfile)
+    settings = overlay(template.settings, vault, keyfile, ask)
     if settings.vault is None:
         raise ValueError(
             'no vault: name it with `# keenv: vault` in the template, '
@@ -357,6 +368,7 @@ def _windows(options: argparse.Namespace, given: list[str],
 
     plan_arguments = (
         options.config, options.env, options.vault, options.keyfile,
+        options.ask_password,
     )
     if options.action == 'check':
         return _check(build(*plan_arguments))
@@ -394,11 +406,13 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 return USAGE_ERROR
             return _conf(
-                options.template, options.vault, options.keyfile, command,
+                options.template, options.vault, options.keyfile,
+                options.ask_password, command,
             )
 
         plan = build(
             options.config, options.env, options.vault, options.keyfile,
+            options.ask_password,
         )
 
         if options.action == 'lock':
