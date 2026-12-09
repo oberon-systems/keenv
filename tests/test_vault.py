@@ -118,17 +118,32 @@ def _answer_cpr(master: int, needle: bytes) -> bytes:
     return seen
 
 
-def _exit_code(pid: int) -> int | None:
+def _drain(master: int | None) -> None:
+    if master is None:
+        return
+    while select.select([master], [], [], 0)[0]:
+        try:
+            if not os.read(master, 1024):
+                return
+        except OSError:
+            return
+
+
+def _exit_code(pid: int, master: int | None = None) -> int | None:
     """Reap the child within the timeout, killing it if it overstays."""
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline:
+        # macOS holds an exiting child until its unread pty output is drained.
+        _drain(master)
         done, status = os.waitpid(pid, os.WNOHANG)
         if done == pid:
             return os.waitstatus_to_exitcode(status)
         time.sleep(0.05)
 
     os.kill(pid, signal.SIGKILL)
-    os.waitpid(pid, 0)
+    while os.waitpid(pid, os.WNOHANG)[0] != pid:
+        _drain(master)
+        time.sleep(0.05)
     return None
 
 
@@ -145,7 +160,7 @@ def test_the_password_is_read_from_the_controlling_terminal(vault_path):
         prompted = PROMPT in _read_until(master, PROMPT)
         if prompted:
             os.write(master, PASSWORD.encode() + b'\n')
-        code = _exit_code(pid)
+        code = _exit_code(pid, master)
     finally:
         os.close(master)
 
@@ -249,7 +264,7 @@ def test_the_pin_is_read_from_the_controlling_terminal(vault_path):
         prompted = b'[3]' in seen and b'vault: ' in seen
         if prompted:
             os.write(master, b'123456\r')
-        code = _exit_code(pid)
+        code = _exit_code(pid, master)
     finally:
         os.close(master)
 
@@ -270,7 +285,7 @@ def test_an_abandoned_pin_prompt_times_out(vault_path):
 
     try:
         _answer_cpr(master, b'vault: ')
-        code = _exit_code(pid)
+        code = _exit_code(pid, master)
     finally:
         os.close(master)
 
@@ -291,7 +306,7 @@ def test_a_dumb_terminal_gets_the_plain_prompt(vault_path, monkeypatch):
         seen = _read_until(master, b'PIN [3]: ')
         if b'PIN [3]: ' in seen:
             os.write(master, b'123456\n')
-        code = _exit_code(pid)
+        code = _exit_code(pid, master)
     finally:
         os.close(master)
 
@@ -313,7 +328,7 @@ def test_a_dumb_terminal_times_out_as_well(vault_path, monkeypatch):
 
     try:
         _read_until(master, b'PIN [3]: ')
-        code = _exit_code(pid)
+        code = _exit_code(pid, master)
     finally:
         os.close(master)
 

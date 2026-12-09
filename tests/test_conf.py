@@ -117,7 +117,8 @@ def test_launch_reads_the_config_once_and_leaves_stdin_alone():
     assert result.stdout == 'client\nfrom stdin\n'
 
 
-def test_place_points_the_placeholder_at_the_carrier():
+def test_place_points_the_placeholder_at_the_carrier(monkeypatch):
+    monkeypatch.setattr(conf, 'MACOS', False)
     carrier = f'/proc/{os.getpid()}/fd/3'
     assert conf.place(['openvpn', '--config', '{}']) == [
         'openvpn', '--config', carrier,
@@ -166,6 +167,7 @@ def test_place_refuses_a_command_it_cannot_point(command, message):
 
 
 def test_conf_becomes_the_command_given(template, monkeypatch, hidden):
+    monkeypatch.setattr(conf, 'MACOS', False)
     launched = {}
 
     def fake_launch(content, command):
