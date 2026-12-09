@@ -118,11 +118,23 @@ one is ever cleared.
 
 ### Platforms
 
-- Linux has every protection above.
-- macOS has no `PR_SET_DUMPABLE` and no `mlockall`, and keeps the agent in
-  `$TMPDIR/keenv/`. The [README](README.md#macos) says what that costs.
-- Windows has no agent at all, and only `keenv run` and `keenv check`. The
-  [README](README.md#windows) says how it hands the environment over.
+| Protection | Linux | macOS | Windows |
+| :--- | :--- | :--- | :--- |
+| Actions | all | all | `run`, `check`, `inspect`, `doctor`; `lock` has nothing to drop, `conf` is refused |
+| How `run` hands over | `execvpe` | `execvpe` | a waiter and a short-lived resolver |
+| Agent (`ttl`) | yes | yes | none |
+| Agent directory | `$XDG_RUNTIME_DIR/keenv/`, a tmpfs | `$TMPDIR/keenv/`, on disk | none |
+| Closed to ptrace and `/proc/<pid>/mem` | yes, `PR_SET_DUMPABLE` | no | no agent to close |
+| Core dumps of the agent | off | off | no agent |
+| Agent pages out of swap | `mlockall`, where `RLIMIT_MEMLOCK` allows | no, but swap is encrypted | no agent |
+| Peer uid on the agent socket | `SO_PEERCRED` | `getpeereid` | no agent |
+| `keenv conf` carrier | `/proc/<pid>/fd/3` | `/dev/fd/3` | refused |
+| Tested in CI | Python 3.10 to 3.14 | Python 3.10 and 3.14 | Python 3.10 and 3.14 |
+
+`keenv doctor` reports what the machine it runs on lacks. The
+[README](README.md#macos) says what macOS costs, and
+[the Windows section](README.md#windows) how a run hands the environment
+over there.
 
 ### Not defended
 

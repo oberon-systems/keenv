@@ -533,7 +533,8 @@ master password as it would without one, and every run still reads the key
 file.
 
 The whole threat model - what is protected, from whom, and what is not - is
-in [SECURITY.md](SECURITY.md#threat-model).
+in [SECURITY.md](SECURITY.md#threat-model), with a table of every protection
+on [each platform](SECURITY.md#platforms).
 
 ## Config files
 
@@ -715,11 +716,11 @@ Whether a `~` in `# keenv: vault` means your home or root's depends on how
 
 ## Windows
 
-`keenv` on Windows is a reduced client: `run` and `check` work, `lock` has
-nothing to drop, and `conf` is refused. Every difference is a separate branch
-in the code, so nothing described for Linux or macOS changes. For the full
-client, run `keenv` inside WSL, as [Installing on
-Windows](#installing-on-windows) describes.
+`keenv` on Windows is a reduced client: `run`, `check`, `inspect` and
+`doctor` work, `lock` has nothing to drop, and `conf` is refused. Every
+difference is a separate branch in the code, so nothing described for Linux
+or macOS changes. For the full client, run `keenv` inside WSL, as [Installing
+on Windows](#installing-on-windows) describes.
 
 ### What differs on Windows
 
