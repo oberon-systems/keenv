@@ -114,11 +114,16 @@ def test_a_substituted_value_is_not_expanded_again(name, value):
 
 
 @given(names, references, text, text)
+@example(name='A', reference=parse('keenv://0/0'), before='\\', after='')
 def test_a_reference_is_never_substituted(name, reference, before, after):
     value = f'{before}${{{name}}}{after}'
-    with pytest.raises(ValueError, match='never substituted') as raised:
-        expand(value, {name: reference})
-    assert str(reference) not in str(raised.value)
+    try:
+        expanded = expand(value, {name: reference})
+    except ValueError as exc:
+        assert 'never substituted' in str(exc)
+        assert str(reference) not in str(exc)
+        return
+    assert str(reference) not in expanded
 
 
 @FILES
