@@ -1,3 +1,36 @@
+## 0.7.0 (2026-12-09)
+
+### Features
+
+- **cli**: add check --json, inspect, version and Tab completion
+- **doctor**: find what would go wrong without opening the database
+
+### Bug Fixes
+
+- **readme**: drop the rule between the title and the badges
+- **readme**: set the badges apart with rules above and below
+- **tests**: compare paths as paths and set USERPROFILE, so Windows passes
+- **readme**: put each group of badges on its own line
+- **tests**: an escaped dollar before a reference substitutes nothing
+- **config**: split lines as a shell does, refuse blank fields and impossible names
+- **vault**: refuse two entries at one path, and read an empty field as empty
+- **tests**: drain the pty while waiting, so macOS lets the child exit
+- **config**: ask for the master password alongside a key file
+- **agent**: hold the agent lock for life and refuse what others could plant
+
+### Build
+
+- **github**: install shfmt for the lint job, test only when the code changes
+- **github**: one workflow per platform, so each gets its own badge
+- **tests**: property-test the parsers with Hypothesis
+- **github**: test on Windows and every Python, lint, audit and smoke-test the wheel
+- **github**: run the tests on every push to main and every pull request
+
+### Documentation
+
+- **security**: show every protection on every platform in one table
+- **security**: add the threat model
+
 ## 0.6.2 (2026-12-09)
 
 ### Bug Fixes
