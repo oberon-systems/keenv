@@ -1,3 +1,22 @@
+## 0.6.2 (2026-12-09)
+
+### Bug Fixes
+
+- **package**: ship the MIT license with the package
+
+### Build
+
+- **deps**: Bump commitizen from 4.19.3 to 4.20.1 in the pip group
+- **deps**: Bump https://github.com/igorshubovych/markdownlint-cli
+- **deps**: Bump https://github.com/commitizen-tools/commitizen
+- **deps**: Bump wyld-cz from 0.4.1 to 0.5.0 in the pip group
+- **deps**: Bump wyld-cz from 0.4.1 to 0.5.0 in the pre-commit group
+- **github**: add a dependabot cooldown and a security policy
+- **deps**: Bump https://github.com/PyCQA/flake8
+- **deps**: Bump commitizen from 4.19.2 to 4.19.3 in the pip group
+- **deps**: Bump https://github.com/igorshubovych/markdownlint-cli
+- **deps**: Bump https://github.com/commitizen-tools/commitizen
+
 ## 0.6.1 (2026-10-25)
 
 ### Build
