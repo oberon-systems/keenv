@@ -1,12 +1,15 @@
 """The keenv command line: resolve the plan, then hand the process over."""
 
 import argparse
+import difflib
+import json
 import os
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import agent, conf, doctor, paint, windows
+from . import agent, completion, conf, doctor, paint, windows
 from .config import (
     DEFAULT_CONFIG,
     DEFAULT_ENV,
@@ -44,6 +47,7 @@ ACTIONS = (
     ('check', 'resolve every reference and report, without the values'),
     ('lock', 'forget the master password remembered for this database'),
     ('doctor', 'find what would go wrong, without opening the database'),
+    ('inspect', 'show where one variable comes from, without its value'),
 )
 
 
@@ -92,6 +96,13 @@ def _parser() -> argparse.ArgumentParser:
         '--resolve', action='store_true',
         help='open the database as check does and resolve every reference',
     )
+    subparsers.choices['check'].add_argument(
+        '--json', action='store_true',
+        help='print the report as JSON on stdout, still without the values',
+    )
+    subparsers.choices['inspect'].add_argument(
+        'name', help='the variable to look at',
+    )
 
     sub = subparsers.add_parser(
         'conf', help='run a command on a config rendered into memory only',
@@ -102,6 +113,14 @@ def _parser() -> argparse.ArgumentParser:
              '{} marks it in the command',
     )
     _database_flags(sub)
+
+    sub = subparsers.add_parser(
+        'completion',
+        help='install Tab completion for SHELL (the login shell by default)',
+    )
+    sub.add_argument('shell', nargs='?', choices=completion.SHELLS)
+
+    subparsers.add_parser('version', help='print the version of keenv')
 
     return parser
 
@@ -260,21 +279,23 @@ def _open(settings: Settings, spawning: bool) -> Vault:
         return _plain(path, keyfile, ask)
 
 
-def _resolve(plan: Plan, spawning: bool = True) -> dict[str, str]:
+def _open_for(plan: Plan, spawning: bool) -> Vault | None:
+    """The database the plan's references need, or None when there are none."""
     if not plan.bindings:
         raise ValueError(
             'nothing to resolve: no env in keenv.yaml and no .env',
         )
+    if not any(isinstance(v, Reference) for v in plan.bindings.values()):
+        return None
+    if plan.settings.vault is None:
+        raise ValueError(
+            'no vault: name it in keenv.yaml, in KEENV_VAULT or with --vault',
+        )
+    return _open(plan.settings, spawning)
 
-    vault = None
-    if any(isinstance(v, Reference) for v in plan.bindings.values()):
-        if plan.settings.vault is None:
-            raise ValueError(
-                'no vault: name it in keenv.yaml, in KEENV_VAULT '
-                'or with --vault',
-            )
-        vault = _open(plan.settings, spawning)
 
+def _resolve(plan: Plan, spawning: bool = True) -> dict[str, str]:
+    vault = _open_for(plan, spawning)
     resolved: dict[str, str] = {}
     for name, value in plan.bindings.items():
         if not isinstance(value, Reference):
@@ -328,6 +349,120 @@ def _check(plan: Plan) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def _check_json(build_plan) -> int:
+    """The check report as JSON: one row per variable, never a value."""
+    try:
+        plan = build_plan()
+        vault = _open_for(plan, spawning=False)
+    except ValueError as exc:
+        print(json.dumps({'error': str(exc)}, indent=2))
+        return 1
+
+    rows = []
+    for name, binding in plan.bindings.items():
+        reference = isinstance(binding, Reference)
+        row: dict = {
+            'name': name,
+            'source': plan.origins.get(name, 'the command line'),
+            'reference': str(binding) if reference else None,
+        }
+        try:
+            value = vault.field(binding) if reference else binding
+        except ValueError as exc:
+            row.update(resolved=False, error=str(exc))
+        else:
+            row.update(resolved=True, length=len(value))
+        rows.append(row)
+
+    failed = sum(not row['resolved'] for row in rows)
+    print(json.dumps({
+        'variables': rows,
+        'resolved': len(rows) - failed,
+        'failed': failed,
+    }, indent=2))
+    return 1 if failed else 0
+
+
+def _inspect(plan: Plan, name: str) -> int:
+    """Everything about one variable but its value."""
+    binding = plan.bindings.get(name)
+    if binding is None:
+        known = sorted(plan.bindings)
+        close = difflib.get_close_matches(name, known, n=3)
+        if close:
+            hint = f'; did you mean {", ".join(close)}?'
+        elif known:
+            hint = f'; the variables are {", ".join(known)}'
+        else:
+            hint = ''
+        raise ValueError(f'no variable {name}{hint}')
+
+    rows = [
+        ('Name', name),
+        ('Source', plan.origins.get(name, 'the command line')),
+    ]
+    one = Plan(plan.settings, {name: binding}, plan.origins)
+    if isinstance(binding, Reference):
+        rows += [
+            ('Reference', str(binding)),
+            ('Vault', str(plan.settings.vault)),
+            ('Entry', '/'.join(binding.path)),
+            ('Field', binding.field),
+        ]
+    else:
+        rows.append(('Reference', 'none, a literal'))
+
+    vault = _open_for(one, spawning=False)
+    failed = False
+    try:
+        value = vault.field(binding) if vault is not None else binding
+    except ValueError as exc:
+        rows.append(('Resolved', f'no: {exc}'))
+        failed = True
+    else:
+        rows += [('Resolved', 'yes'), ('Length', f'{len(value)} chars')]
+
+    out = sys.stdout
+    for label, text in rows:
+        print(paint.bright(f'{label + ":":<11}', out), paint.plain(text, out))
+    return 1 if failed else 0
+
+
+def _completion(shell: str | None) -> int:
+    shell = shell or completion.detect_shell()
+    if shell not in completion.SHELLS:
+        _parser().error(
+            'cannot tell the shell from SHELL, name one of: '
+            + ', '.join(completion.SHELLS),
+        )
+    path = completion.install(_parser(), shell)
+    print(paint.good(
+        f'keenv: {shell}: completion written to {path}, open a new shell',
+        sys.stdout,
+    ))
+    if shell == 'zsh':
+        paint.warn('keenv: zsh: add fpath+=(~/.zfunc) before compinit in '
+                   '~/.zshrc')
+    return 0
+
+
+def _planned(options: argparse.Namespace) -> int | None:
+    """check and inspect, which read the plan the same way everywhere."""
+    def build_plan() -> Plan:
+        return build(
+            options.config, options.env, options.vault, options.keyfile,
+            options.ask_password,
+        )
+
+    if options.action == 'check' and options.json:
+        return _check_json(build_plan)
+    if options.action == 'check':
+        return _check(build_plan())
+    if options.action == 'inspect':
+        return _inspect(build_plan(), options.name)
+    return None
 
 
 def _resolved(plan: Plan) -> list[doctor.Finding]:
@@ -397,13 +532,14 @@ def _windows(options: argparse.Namespace, given: list[str],
         return 0
     if options.action == 'doctor':
         return _doctor(options)
+    planned = _planned(options)
+    if planned is not None:
+        return planned
 
     plan_arguments = (
         options.config, options.env, options.vault, options.keyfile,
         options.ask_password,
     )
-    if options.action == 'check':
-        return _check(build(*plan_arguments))
 
     if not command:
         paint.error('keenv run needs a command: keenv run -- tofu plan')
@@ -423,10 +559,16 @@ def main(argv: list[str] | None = None) -> int:
     given = list(sys.argv[1:] if argv is None else argv)
     given, command = _split_command(given)
     options = _parser().parse_args(given)
-    if options.no_color:
+    if getattr(options, 'no_color', False):
         paint.disable()
 
+    if options.action == 'version':
+        print(f"keenv, version {version('keenv')}")
+        return 0
+
     try:
+        if options.action == 'completion':
+            return _completion(options.shell)
         if WINDOWS:
             return _windows(options, given, command)
 
@@ -444,6 +586,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if options.action == 'doctor':
             return _doctor(options)
+        planned = _planned(options)
+        if planned is not None:
+            return planned
 
         plan = build(
             options.config, options.env, options.vault, options.keyfile,
@@ -452,9 +597,6 @@ def main(argv: list[str] | None = None) -> int:
 
         if options.action == 'lock':
             return _lock(plan)
-
-        if options.action == 'check':
-            return _check(plan)
 
         if not command:
             paint.error('keenv run needs a command: keenv run -- tofu plan')

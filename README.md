@@ -244,6 +244,66 @@ way to see that a `.env` is overriding `keenv.yaml`. The table goes to stdout
 and the count that closes it to stderr, so `keenv check > list` writes the
 table and nothing else.
 
+For a script, a CI job or an editor, `--json` prints the same report as JSON
+on stdout, still without a single value:
+
+```bash
+keenv check --json
+```
+
+Expected output:
+
+```json
+{
+  "variables": [
+    {
+      "name": "AWS_SECRET_ACCESS_KEY",
+      "source": "keenv.yaml",
+      "reference": "keenv://Oberon/R2/indech-state/Password",
+      "resolved": true,
+      "length": 40
+    },
+    {
+      "name": "TF_LOG",
+      "source": ".env",
+      "reference": null,
+      "resolved": true,
+      "length": 4
+    }
+  ],
+  "resolved": 2,
+  "failed": 0
+}
+```
+
+`reference` is `null` for a literal. A reference that does not resolve keeps
+its row, with `"resolved": false` and an `error` in place of `length`, and
+the rest are still resolved; the exit code is then `1`. A config that cannot
+be read gives `{"error": "..."}` and exit code `1`.
+
+Look at one variable, where it comes from and what it points at, again
+without its value:
+
+```bash
+keenv inspect AWS_SECRET_ACCESS_KEY
+```
+
+Expected output:
+
+```text
+Name:       AWS_SECRET_ACCESS_KEY
+Source:     keenv.yaml
+Reference:  keenv://Oberon/R2/indech-state/Password
+Vault:      /home/you/Dropbox/oberon.kdbx
+Entry:      Oberon/R2/indech-state
+Field:      Password
+Resolved:   yes
+Length:     40 chars
+```
+
+A name that is not there is an error that suggests the closest ones. A literal
+is shown without opening the database at all.
+
 Point at another database and other mappings:
 
 ```bash
@@ -305,6 +365,30 @@ reported by its length, never by its value:
 ```bash
 keenv doctor --resolve
 ```
+
+### Tab completion
+
+Tab completion for `keenv` is a separate step, for `bash`, `zsh` or `fish`:
+
+```bash
+keenv completion
+```
+
+Without an argument it takes the shell from `SHELL`; `keenv completion zsh`
+names one. It writes a script where that shell loads it:
+
+| Shell | Script |
+| :--- | :--- |
+| bash | `~/.local/share/bash-completion/completions/keenv` |
+| zsh | `~/.zfunc/_keenv`, with `fpath+=(~/.zfunc)` before `compinit` in `~/.zshrc` |
+| fish | `~/.config/fish/completions/keenv.fish` |
+
+Open a new shell afterwards. A Tab completes the actions and their options,
+file names after `-c`, `-e`, `--vault`, `--keyfile` and for a `conf`
+template, the variable names of `./.env` and `./keenv.yaml` after `inspect`,
+and the command and its arguments after `--`. It never starts Python and
+never reads the database. The script carries the version it was written by
+and writes itself again once the installed `keenv` is another version.
 
 ### Colour
 
