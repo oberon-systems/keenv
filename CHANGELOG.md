@@ -1,3 +1,9 @@
+## 0.7.1 (2026-12-09)
+
+### Bug Fixes
+
+- **github**: run the release tests through tests.yml, which installs hypothesis
+
 ## 0.7.0 (2026-12-09)
 
 ### Features
