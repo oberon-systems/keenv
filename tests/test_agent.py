@@ -1,3 +1,4 @@
+import os
 import shutil
 import socket
 import sys
@@ -22,7 +23,7 @@ def runtime_fixture(tmp_path, monkeypatch):
         home = Path(tempfile.mkdtemp(dir='/tmp'))
     else:
         home = tmp_path / 'run'
-        home.mkdir()
+        home.mkdir(mode=0o700)
     monkeypatch.setenv('XDG_RUNTIME_DIR', str(home))
     yield home
     if sys.platform == 'darwin':
@@ -70,9 +71,9 @@ def test_what_went_in_comes_back(running):
     assert blob == BLOB
 
 
-def test_a_second_put_is_refused(running):
-    with pytest.raises(ValueError, match='already holds'):
-        running.put(SALT, bytearray(BLOB))
+def test_a_second_put_is_turned_down(running):
+    assert running.put(SALT, bytearray(bytes(128))) is False
+    assert running.get() == (SALT, BLOB)
 
 
 def test_two_databases_get_two_agents(runtime, database, tmp_path):
@@ -200,3 +201,78 @@ def test_linux_never_falls_back_to_tmpdir(tmp_path, monkeypatch):
     monkeypatch.setenv('TMPDIR', str(tmp_path))
     with pytest.raises(ValueError, match='XDG_RUNTIME_DIR'):
         agent._home()
+
+
+def _someone_else(patch):
+    uid = os.getuid() + 1
+    patch.setattr(agent.os, 'getuid', lambda: uid)
+
+
+def test_a_peer_of_another_user_is_not_ours(monkeypatch):
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right, monkeypatch.context() as patch:
+        _someone_else(patch)
+        assert not agent._ours(left)
+
+
+def test_the_client_refuses_an_agent_of_another_user(running, monkeypatch):
+    with monkeypatch.context() as patch:
+        _someone_else(patch)
+        with pytest.raises(ValueError, match='served by another user'):
+            running.get()
+
+
+def test_a_runtime_directory_of_another_user_is_refused(runtime, database,
+                                                        monkeypatch):
+    with monkeypatch.context() as patch:
+        _someone_else(patch)
+        with pytest.raises(ValueError, match='owned by another user'):
+            agent.connect(database)
+
+
+def test_a_runtime_directory_others_can_write_is_refused(runtime, database):
+    runtime.chmod(0o777)
+    with pytest.raises(ValueError, match='writable by other users'):
+        agent.connect(database)
+
+
+def test_an_open_agent_directory_is_refused(runtime, database):
+    (runtime / 'keenv').mkdir(mode=0o755)
+    (runtime / 'keenv').chmod(0o755)
+    with pytest.raises(ValueError, match='open to other users'):
+        agent.spawn(database, 60)
+
+
+def test_a_linked_agent_directory_is_refused(runtime, database, tmp_path):
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir(mode=0o700)
+    (runtime / 'keenv').symlink_to(elsewhere)
+    with pytest.raises(ValueError, match='not a directory'):
+        agent.connect(database)
+
+
+def test_a_linked_lock_file_is_refused(runtime, database, tmp_path):
+    lock_path, _ = agent.paths(database)
+    lock_path.parent.mkdir(mode=0o700)
+    target = tmp_path / 'target'
+    target.write_text('{}')
+    lock_path.symlink_to(target)
+    with pytest.raises(ValueError, match='not a plain lock file'):
+        agent.connect(database)
+    assert target.exists()
+
+
+def test_the_socket_is_never_open_to_others(runtime, database, monkeypatch):
+    """Served in this process, so the mode seen at bind() can be kept."""
+    modes = []
+    bind = socket.socket.bind
+
+    def watch(self, address):
+        bind(self, address)
+        modes.append(os.stat(address).st_mode)
+
+    monkeypatch.setattr(agent, '_harden', lambda: None)
+    monkeypatch.setattr(socket.socket, 'bind', watch)
+    agent.paths(database)[0].parent.mkdir(mode=0o700)
+    agent.serve(database, 0)
+    assert modes and all(mode & 0o177 == 0 for mode in modes)

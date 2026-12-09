@@ -162,12 +162,14 @@ def _seed(path: Path, keyfile: Path | None,
     if pin is None:
         say(paint.info('keenv: no PIN, running without the agent'))
         sleep(SKIP_PAUSE)
-        agent.lock(path)
+        agent.lock(path, if_empty=True)
         return vault
 
     salt, blob = seal(password, pin)
     try:
-        client.put(salt, blob)
+        if not client.put(salt, blob):
+            say(paint.info('keenv: another run filled the agent first, '
+                           'its PIN stands'))
     except agent.Gone:
         # The database is open either way, so an agent that died meanwhile
         # costs this run nothing but the remembering.
@@ -183,9 +185,9 @@ def _fill(path: Path, keyfile: Path | None,
     try:
         return _seed(path, keyfile, client)
     except BaseException:
-        # Only ever an agent that is still empty, so nothing is lost with
-        # it: a cancelled PIN must not cost the next run its agent.
-        agent.lock(path)
+        # A cancelled PIN must not cost the next run its agent, nor drop
+        # one another run filled meanwhile.
+        agent.lock(path, if_empty=True)
         raise
 
 

@@ -24,7 +24,7 @@ def runtime_fixture(tmp_path, monkeypatch):
         home = Path(tempfile.mkdtemp(dir='/tmp'))
     else:
         home = tmp_path / 'run'
-        home.mkdir()
+        home.mkdir(mode=0o700)
     monkeypatch.setenv('XDG_RUNTIME_DIR', str(home))
     yield home
     if sys.platform == 'darwin':
@@ -347,3 +347,12 @@ def test_a_refused_pin_drops_an_agent_that_was_already_up(runtime, database,
         cli._open(Settings(database, None, TTL), True)
 
     assert _wait_gone(database)
+
+
+def test_a_refused_runtime_directory_runs_without_the_agent(
+    runtime, database, opened, monkeypatch,
+):
+    _answers(monkeypatch)
+    runtime.chmod(0o777)
+    assert cli._open(Settings(database, None, TTL), True) == 'opened'
+    assert opened == [None]

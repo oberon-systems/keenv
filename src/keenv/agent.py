@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import socket
+import stat
 import struct
 import sys
 import time
@@ -14,10 +15,20 @@ from pathlib import Path
 from .secret import hide, wipe
 
 if sys.platform != 'win32':
+    import fcntl
     import resource
 
 VERSION = 1
 TIMEOUT = 10.0
+
+# How long a run waits for an agent still starting, and how long an empty
+# lock file nobody holds is taken for one whose spawner has yet to flock it.
+STARTUP = 5.0
+GRACE = 30.0
+POLL = 0.05
+
+LINE = 65536
+BACKLOG = 64
 
 # This many failures inside the window and the agent forgets everything.
 ATTEMPTS = 5
@@ -31,6 +42,21 @@ READY = b'1'
 MACOS = sys.platform == 'darwin'
 
 
+def _refuse(path: Path, why: str) -> ValueError:
+    return ValueError(f'{path}: {why}, keenv keeps no agent there')
+
+
+def _private(home: Path) -> None:
+    """Accept only a real directory of ours that no one else can enter."""
+    info = home.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise _refuse(home, 'not a directory')
+    if info.st_uid != os.getuid():
+        raise _refuse(home, 'owned by another user')
+    if info.st_mode & 0o077:
+        raise _refuse(home, 'open to other users')
+
+
 def _home() -> Path:
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     if not runtime and MACOS:
@@ -41,7 +67,15 @@ def _home() -> Path:
             'no XDG_RUNTIME_DIR: keenv will not keep an agent anywhere '
             'that outlives the session',
         )
-    return Path(runtime) / 'keenv'
+    info = os.stat(runtime)
+    if info.st_uid != os.getuid():
+        raise _refuse(Path(runtime), 'owned by another user')
+    if info.st_mode & 0o022:
+        raise _refuse(Path(runtime), 'writable by other users')
+    home = Path(runtime) / 'keenv'
+    if os.path.lexists(home):
+        _private(home)
+    return home
 
 
 def paths(vault: Path) -> tuple[Path, Path]:
@@ -103,7 +137,7 @@ def _handle(state: _State, request: dict) -> tuple[dict, bool]:
 
     if action == 'put':
         if state.blob is not None:
-            return {'error': 'this agent already holds a password'}, False
+            return {'held': True}, False
         state.salt = bytearray(bytes.fromhex(request['salt']))
         state.blob = bytearray(bytes.fromhex(request['blob']))
         state.touch()
@@ -125,6 +159,8 @@ def _handle(state: _State, request: dict) -> tuple[dict, bool]:
         return {'ok': True}, state.failed()
 
     if action == 'lock':
+        if request.get('if_empty') and state.blob is not None:
+            return {'ok': True, 'kept': True}, False
         return {'ok': True}, True
 
     return {'error': f'unknown op: {action}'}, False
@@ -133,6 +169,8 @@ def _handle(state: _State, request: dict) -> tuple[dict, bool]:
 def _readline(conn: socket.socket) -> bytes:
     chunks = bytearray()
     while b'\n' not in chunks:
+        if len(chunks) > LINE:
+            raise ValueError(f'a line longer than {LINE} bytes')
         chunk = conn.recv(4096)
         if not chunk:
             break
@@ -199,9 +237,12 @@ def serve(vault: Path, ttl: int, ready: int | None = None) -> None:
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         _unlink(sock_path)
-        server.bind(str(sock_path))
-        os.chmod(sock_path, 0o600)
-        server.listen(8)
+        mask = os.umask(0o177)
+        try:
+            server.bind(str(sock_path))
+        finally:
+            os.umask(mask)
+        server.listen(BACKLOG)
         if ready is not None:
             os.write(ready, READY)
             os.close(ready)
@@ -216,6 +257,20 @@ class Gone(ValueError):
     """The agent stopped listening between one request and the next."""
 
 
+def _connect(conn: socket.socket, sock_path: Path) -> None:
+    """Connect, waiting out a full backlog rather than failing on it."""
+    deadline = time.monotonic() + TIMEOUT
+    while True:
+        try:
+            conn.connect(str(sock_path))
+            return
+        except BlockingIOError:
+            # Linux answers EAGAIN, not a wait, when the backlog is full.
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(POLL)
+
+
 class Client:
     """The other end of the socket: one request, one reply, one connect."""
 
@@ -226,7 +281,8 @@ class Client:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
                 conn.settimeout(TIMEOUT)
-                conn.connect(str(self._path))
+                _connect(conn, self._path)
+                _check_peer(conn, self._path)
                 conn.sendall(json.dumps(request).encode() + b'\n')
                 reply = json.loads(_readline(conn) or b'{}')
         except OSError as exc:
@@ -235,12 +291,14 @@ class Client:
             raise ValueError(f'keenv agent: {reply["error"]}')
         return reply
 
-    def put(self, salt: bytes, blob: bytearray) -> None:
-        self._call({
+    def put(self, salt: bytes, blob: bytearray) -> bool:
+        """Fill the agent, false when another run filled it first."""
+        reply = self._call({
             'op': 'put',
             'salt': bytes(salt).hex(),
             'blob': bytes(blob).hex(),
         })
+        return not reply.get('held')
 
     def get(self) -> tuple[bytes, bytes] | None:
         """What the agent holds, or None while it holds nothing yet."""
@@ -255,27 +313,90 @@ class Client:
     def fail(self) -> None:
         self._call({'op': 'fail'})
 
-    def lock(self) -> None:
-        self._call({'op': 'lock'})
+    def lock(self, if_empty: bool = False) -> None:
+        self._call({'op': 'lock', 'if_empty': if_empty})
+
+
+def _check_peer(conn: socket.socket, sock_path: Path) -> None:
+    if not _ours(conn):
+        raise _refuse(sock_path, 'served by another user')
+
+
+def _open_lock(lock_path: Path) -> int | None:
+    """The lock file, opened without following a link, or None."""
+    try:
+        handle = os.open(str(lock_path), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise _refuse(lock_path, 'not a plain lock file') from exc
+    info = os.fstat(handle)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        os.close(handle)
+        raise _refuse(lock_path, 'not a lock file of this user')
+    return handle
+
+
+def _probe(sock_path: Path) -> bool | None:
+    """True when the agent answers, False when nothing listens, None when
+    it is too busy to say."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(TIMEOUT)
+        try:
+            _connect(probe, sock_path)
+        except (socket.timeout, TimeoutError, BlockingIOError):
+            return None
+        except OSError:
+            return False
+        _check_peer(probe, sock_path)
+    return True
+
+
+def _clear_stale(handle: int, lock_path: Path, sock_path: Path) -> bool:
+    """Remove a lock no live agent holds, and say whether it was stale."""
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    info = os.fstat(handle)
+    if info.st_size == 0 and time.time() - info.st_mtime < GRACE:
+        return False
+    try:
+        current = os.lstat(lock_path)
+    except FileNotFoundError:
+        return True
+    if current.st_ino == info.st_ino:
+        _unlink(sock_path, lock_path)
+    return True
 
 
 def connect(vault: Path) -> Client | None:
     """This database's agent, or None when nothing is listening.
 
-    A lock file whose socket refuses the connection is stale, and clearing
-    it here is what lets the next run put a fresh agent in its place.
+    The agent holds a flock on its lock file for as long as it lives. A lock
+    nobody holds is stale, and clearing it here is what lets the next run
+    put a fresh agent in its place; a held one is an agent still starting,
+    worth waiting a moment for.
     """
     lock_path, sock_path = paths(vault)
-    if not lock_path.is_file():
-        return None
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
-            probe.settimeout(TIMEOUT)
-            probe.connect(str(sock_path))
-    except OSError:
-        _unlink(sock_path, lock_path)
-        return None
-    return Client(sock_path)
+    deadline = time.monotonic() + STARTUP
+    while True:
+        handle = _open_lock(lock_path)
+        if handle is None:
+            return None
+        try:
+            answered = _probe(sock_path)
+            if answered:
+                return Client(sock_path)
+            if answered is None:
+                return None
+            if _clear_stale(handle, lock_path, sock_path):
+                return None
+        finally:
+            os.close(handle)
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(POLL)
 
 
 def _detach() -> None:
@@ -293,12 +414,15 @@ def spawn(vault: Path, ttl: int) -> bool:
     """
     lock_path, sock_path = paths(vault)
     lock_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _private(lock_path.parent)
     try:
         handle = os.open(
-            str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600,
+            str(lock_path),
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600,
         )
     except FileExistsError:
         return False
+    fcntl.flock(handle, fcntl.LOCK_EX)
 
     read_end, write_end = os.pipe()
     child = os.fork()
@@ -321,26 +445,31 @@ def spawn(vault: Path, ttl: int) -> bool:
 
 def _run(vault: Path, ttl: int, handle: int, ready: int,
          sock_path: Path) -> None:
-    """The grandchild: stamp the lock file, then serve until the TTL."""
+    """The grandchild: stamp the lock file, then serve until the TTL.
+
+    The handle stays open, and with it the flock that marks the agent alive.
+    """
     try:
         os.write(handle, json.dumps({
             'pid': os.getpid(),
             'socket': str(sock_path),
             'version': VERSION,
         }).encode())
-        os.close(handle)
         serve(vault, ttl, ready)
     finally:
         os._exit(0)
 
 
-def lock(vault: Path) -> bool:
-    """Drop this database's agent, false when there was none to drop."""
+def lock(vault: Path, if_empty: bool = False) -> bool:
+    """Drop this database's agent, false when there was none to drop.
+
+    With if_empty, an agent another run has filled meanwhile is kept.
+    """
     client = connect(vault)
     if client is None:
         return False
     try:
-        client.lock()
+        client.lock(if_empty)
     except (OSError, ValueError):
         pass
     return True
