@@ -220,7 +220,7 @@ def test_keenv_vault_beats_the_config(tmp_path, monkeypatch):
     monkeypatch.setenv('KEENV_VAULT', '/from-environment.kdbx')
     config = write(tmp_path / 'keenv.yaml', 'vault: /from-config.kdbx\n')
     plan = build(config, [tmp_path / '.env'])
-    assert str(plan.settings.vault) == '/from-environment.kdbx'
+    assert plan.settings.vault == Path('/from-environment.kdbx')
 
 
 def test_build_records_the_file_each_variable_came_from(tmp_path):
@@ -376,6 +376,8 @@ def test_env_directives_override_the_config(tmp_path, monkeypatch):
     monkeypatch.delenv('KEENV_VAULT', raising=False)
     monkeypatch.delenv('KEENV_KEYFILE', raising=False)
     monkeypatch.setenv('HOME', str(tmp_path))
+    # Windows takes ~ from USERPROFILE and never reads HOME.
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
     config = write(tmp_path / 'keenv.yaml', 'ttl: 5m\nvault: /a.kdbx\n')
     env = write(tmp_path / '.env', '\n'.join([
         '# keenv: ttl 0',
