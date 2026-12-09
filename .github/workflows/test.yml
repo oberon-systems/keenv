@@ -54,7 +54,7 @@ jobs:
           python-version: ${{ matrix.python }}
 
       - name: Install
-        run: pip install -e . pytest
+        run: pip install -e . pytest hypothesis
 
       - name: Test
         run: pytest -q

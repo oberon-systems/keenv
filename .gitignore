@@ -15,6 +15,7 @@ __pycache__/
 *.egg-info/
 dist/
 .pytest_cache/
+.hypothesis/
 
 # pre-commit cache, kept in-tree by PRE_COMMIT_HOME
 .pre-commit

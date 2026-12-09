@@ -41,7 +41,7 @@ Repository = "https://github.com/oberon-systems/keenv"
 Issues = "https://github.com/oberon-systems/keenv/issues"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["hypothesis>=6", "pytest>=8"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
