@@ -389,6 +389,9 @@ A key file is a different trade and needs none of this. It already opens the
 database without a prompt, so `ttl` does nothing alongside one, and `keenv`
 says so rather than starting an agent that would hold nothing.
 
+The whole threat model - what is protected, from whom, and what is not - is
+in [SECURITY.md](SECURITY.md#threat-model).
+
 ## Config files
 
 `keenv conf` renders a config file out of the database and runs a command on
