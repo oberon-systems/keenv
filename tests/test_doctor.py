@@ -167,6 +167,7 @@ def test_a_key_file_others_can_read_is_a_warning(tmp_path, capsys,
     assert '1 warning' in err
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason='no agent on Windows')
 def test_ttl_with_a_key_file_alone_is_a_warning(tmp_path, capsys, vault_path,
                                                 private_keyfile):
     config = write(tmp_path / 'keenv.yaml', f'vault: {vault_path}\nttl: 5m\n'

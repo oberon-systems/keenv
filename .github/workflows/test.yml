@@ -17,15 +17,33 @@ jobs:
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os:
           - ubuntu-24.04
           - macos-latest
+          - windows-latest
         python:
           - '3.10'
+          - '3.11'
+          - '3.12'
+          - '3.13'
           - '3.14'
+        exclude:
+          - os: macos-latest
+            python: '3.11'
+          - os: macos-latest
+            python: '3.12'
+          - os: macos-latest
+            python: '3.13'
+          - os: windows-latest
+            python: '3.11'
+          - os: windows-latest
+            python: '3.12'
+          - os: windows-latest
+            python: '3.13'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -40,3 +58,78 @@ jobs:
 
       - name: Test
         run: pytest -q
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install pre-commit
+        run: pip install pre-commit
+
+      # The runner has no repository-local git author, and needs none to lint.
+      - name: Run the hooks
+        env:
+          SKIP: check-git-author
+        run: pre-commit run --all-files --show-diff-on-failure
+
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Build
+        run: uv build
+
+      - name: The wheel carries the license
+        run: unzip -l dist/*.whl | grep -q 'dist-info/licenses/LICENSE'
+
+      - name: Install the wheel in a clean environment
+        run: |
+          uv venv --python 3.12 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python dist/*.whl
+
+      - name: Smoke test
+        working-directory: /tmp
+        run: |
+          /tmp/smoke/bin/keenv version
+          /tmp/smoke/bin/python - <<'EOF'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          from pykeepass import create_database
+
+          Path('/tmp/smoke.keyx').write_bytes(b'a smoke-test key file')
+          database = create_database('/tmp/smoke.kdbx', keyfile='/tmp/smoke.keyx')
+          group = database.add_group(database.root_group, 'Smoke')
+          database.add_entry(group, 'entry', 'user', 'smoke-value')
+          database.save()
+          Path('/tmp/smoke.env').write_text('SMOKE=keenv://Smoke/entry/password\n')
+
+          report = subprocess.run(
+              ['/tmp/smoke/bin/keenv', 'check', '--json', '-c', '/tmp/absent.yaml',
+               '-e', '/tmp/smoke.env', '--vault', '/tmp/smoke.kdbx',
+               '--keyfile', '/tmp/smoke.keyx'],
+              capture_output=True, text=True, check=True,
+          ).stdout
+          assert json.loads(report)['variables'][0]['length'] == len('smoke-value')
+          assert 'smoke-value' not in report
+          EOF
