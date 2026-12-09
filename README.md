@@ -1,5 +1,7 @@
 # keenv
 
+---
+
 [![Linux](https://github.com/oberon-systems/keenv/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/linux.yml)
 [![macOS](https://github.com/oberon-systems/keenv/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/macos.yml)
 [![Windows](https://github.com/oberon-systems/keenv/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/oberon-systems/keenv/actions/workflows/windows.yml)
@@ -11,6 +13,8 @@
 [![Python](https://img.shields.io/pypi/pyversions/keenv)](https://pypi.org/project/keenv/)
 
 [![License](https://img.shields.io/pypi/l/keenv)](LICENSE)
+
+---
 
 `keenv` puts secrets from a [KeePass](https://keepass.info/) database into one
 command and nowhere else: into its environment with `keenv run`, or into an
