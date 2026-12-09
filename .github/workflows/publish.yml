@@ -9,29 +9,12 @@ permissions:
   contents: read
 
 jobs:
+  # The same tests as every push, so a release cannot install less than CI.
   test:
-    name: Test
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        python:
-          - '3.10'
-          - '3.12'
-          - '3.14'
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: Install
-        run: pip install -e . pytest
-
-      - name: Test
-        run: pytest -q
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: ubuntu-24.04
+      pythons: '["3.10", "3.12", "3.14"]'
 
   publish:
     name: Build, Publish, and Release
