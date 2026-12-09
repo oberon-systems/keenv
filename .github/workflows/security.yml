@@ -4,7 +4,17 @@ on:
   push:
     branches:
       - main
+    paths:
+      - 'src/keenv/**'
+      - requirements.txt
+      - pyproject.toml
+      - .github/workflows/security.yml
   pull_request:
+    paths:
+      - 'src/keenv/**'
+      - requirements.txt
+      - pyproject.toml
+      - .github/workflows/security.yml
   schedule:
     # Weekly, so a new advisory against a pinned-down dependency surfaces
     # even when nothing in the repository changes.

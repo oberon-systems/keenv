@@ -27,8 +27,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install pre-commit
-        run: pip install pre-commit
+      - name: Install pre-commit and shfmt
+        run: |
+          pip install pre-commit
+          sudo apt-get update
+          sudo apt-get install -y shfmt
 
       # The runner has no repository-local git author, and needs none to lint.
       - name: Run the hooks
