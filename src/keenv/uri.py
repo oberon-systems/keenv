@@ -53,6 +53,8 @@ def parse(value: str) -> Reference:
         raise ValueError(
             f'reference needs an entry path and a field: {value!r}',
         )
+    if not segments[-1].strip():
+        raise ValueError(f'blank field in reference: {value!r}')
 
     return Reference(tuple(segments[:-1]), normalize_field(segments[-1]))
 

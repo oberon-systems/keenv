@@ -133,6 +133,16 @@ class ConfigFile(BaseModel):
     def _expand_each(cls, value: list[Path]) -> list[Path]:
         return [path.expanduser() for path in value]
 
+    @field_validator('env')
+    @classmethod
+    def _names(cls, value: dict[str, EntrySpec]) -> dict[str, EntrySpec]:
+        for name in value:
+            if not name or '=' in name or '\0' in name:
+                raise ValueError(
+                    f'{name!r} cannot be an environment variable name',
+                )
+        return value
+
     @field_validator('ttl', mode='before')
     @classmethod
     def _duration(cls, value: str | int) -> int:
@@ -163,6 +173,15 @@ class Plan(NamedTuple):
 
 def _expand(value: str | None) -> Path | None:
     return Path(value).expanduser() if value else None
+
+
+def lines(text: str) -> list[str]:
+    """Split on newlines alone, as a shell does; splitlines also breaks on
+    form feeds, NEL and U+2028, which a value may well hold."""
+    parts = text.split('\n')
+    if parts[-1] == '':
+        parts.pop()
+    return [part.removesuffix('\r') for part in parts]
 
 
 def _unquote(value: str) -> tuple[str, str]:
@@ -248,7 +267,7 @@ def read_env(
     bindings: dict[str, Binding] = {}
     directives: dict[str, Path | int | bool] = {}
     text = path.read_text(encoding='utf-8')
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(lines(text), 1):
         try:
             found = DIRECTIVE.match(line)
             if found:

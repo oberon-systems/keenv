@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple, cast
 
-from .config import DIRECTIVE, Binding, Settings, directive
+from .config import DIRECTIVE, Binding, Settings, directive, lines
 from .uri import is_reference, parse
 
 if sys.platform != 'win32':
@@ -81,10 +81,10 @@ def load(path: Path) -> Template:
     if not path.is_file():
         raise ValueError(f'template not found: {path}')
 
-    lines = path.read_text(encoding='utf-8').splitlines()
+    text = lines(path.read_text(encoding='utf-8'))
     found: dict[str, Path | bool] = {}
     bindings: dict[str, Binding] = {}
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text, 1):
         try:
             match = DIRECTIVE.match(line)
             if match:
@@ -104,7 +104,7 @@ def load(path: Path) -> Template:
         ask_password=bool(found.get('ask_password', False)),
     )
     origins = dict.fromkeys(bindings, str(path))
-    return Template(settings, bindings, origins, lines)
+    return Template(settings, bindings, origins, text)
 
 
 def render(template: Template, resolved: dict[str, str]) -> bytes:
