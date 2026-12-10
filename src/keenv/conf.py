@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple, cast
 
-from .config import DIRECTIVE, Binding, Settings, directive, lines
+from .config import DIRECTIVE, Binding, Settings, base, directive, lines
 from .uri import is_reference, parse
 
 if sys.platform != 'win32':
@@ -98,11 +98,7 @@ def load(path: Path) -> Template:
     if not bindings:
         raise ValueError(f'{path}: no keenv:// lines, nothing to render')
 
-    settings = Settings(
-        cast(Path | None, found.get('vault')),
-        cast(Path | None, found.get('keyfile')),
-        ask_password=bool(found.get('ask_password', False)),
-    )
+    settings = base()._replace(**found)
     origins = dict.fromkeys(bindings, str(path))
     return Template(settings, bindings, origins, text)
 

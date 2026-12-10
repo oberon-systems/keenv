@@ -8,6 +8,7 @@ from typing import NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
+from . import defaults
 from .uri import Reference, from_entry, is_reference, parse
 
 DEFAULT_CONFIG = Path('keenv.yaml')
@@ -30,7 +31,9 @@ EXPANSION = re.compile(
 # `# keenv: vault ~/oberon.kdbx` - a plain comment to whatever else reads it.
 DIRECTIVE = re.compile(r'^\s*#\s*keenv:\s*(\S*)\s*(.*?)\s*$')
 
-DIRECTIVES = ('vault', 'keyfile', 'ttl', 'ask_password')
+DIRECTIVES = ('vault', 'keyfile', 'ttl', 'ask_password', 'update_check')
+SWITCHED = ('ask_password', 'update_check')
+NO_UPDATE_CHECK = 'KEENV_NO_UPDATE_CHECK'
 
 SWITCHES = {
     'yes': True, 'true': True, 'on': True, '1': True,
@@ -84,13 +87,13 @@ def directive(
             f'only {", ".join(known)} are known',
         )
     if not value:
-        kind = {'ttl': 'duration', 'ask_password': 'yes or no'}.get(
-            name, 'path',
+        kind = 'duration' if name == 'ttl' else (
+            'yes or no' if name in SWITCHED else 'path'
         )
         raise ValueError(f'keenv directive {name} needs a {kind}')
     if name == 'ttl':
         return name, parse_ttl(value)
-    if name == 'ask_password':
+    if name in SWITCHED:
         return name, parse_switch(value)
     return name, Path(value).expanduser()
 
@@ -120,6 +123,7 @@ class ConfigFile(BaseModel):
     keyfile: Path | None = None
     ttl: int = 0
     ask_password: bool = False
+    update_check: bool = True
     env_files: list[Path] = []
     env: dict[str, EntrySpec] = {}
 
@@ -154,12 +158,14 @@ class Settings(NamedTuple):
 
     ask_password: the database wants the master password as well as the
     key file, which on its own would be taken to be enough.
+    update_check: whether keenv may say that a newer release is out.
     """
 
     vault: Path | None
     keyfile: Path | None
     ttl: int = 0
     ask_password: bool = False
+    update_check: bool = True
 
 
 class Plan(NamedTuple):
@@ -225,10 +231,18 @@ def _explain(path: Path, error: ValidationError) -> str:
     return '\n'.join([f'{path}:', *lines])
 
 
-def load_config(path: Path) -> Plan:
-    """Read a keenv.yaml. A missing file is an empty layer, not an error."""
+def base() -> Settings:
+    """The global config as settings: the layer under every other one."""
+    found, _ = defaults.load()
+    return Settings(
+        found.vault, found.keyfile, ask_password=found.ask_password,
+        update_check=found.update_check,
+    )
+
+
+def _read_config(path: Path) -> ConfigFile | None:
     if not path.is_file():
-        return Plan(Settings(None, None), {}, {})
+        return None
 
     try:
         document = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
@@ -236,17 +250,26 @@ def load_config(path: Path) -> Plan:
         raise ValueError(f'{path}: {exc}') from exc
 
     try:
-        config = ConfigFile.model_validate(document)
+        return ConfigFile.model_validate(document)
     except ValidationError as exc:
         raise ValueError(_explain(path, exc)) from exc
+
+
+def load_config(path: Path, under: Settings | None = None) -> Plan:
+    """Read a keenv.yaml over `under`. A missing file is an empty layer."""
+    under = under or Settings(None, None)
+    config = _read_config(path)
+    if config is None:
+        return Plan(under, {}, {})
 
     bindings: dict[str, Binding] = {
         name: from_entry(spec.entry, spec.field)
         for name, spec in config.env.items()
     }
     origins = {name: str(path) for name in bindings}
-    settings = Settings(
-        config.vault, config.keyfile, config.ttl, config.ask_password,
+    given = config.model_fields_set & set(DIRECTIVES)
+    settings = under._replace(
+        **{name: getattr(config, name) for name in given},
     )
     return Plan(settings, bindings, origins, tuple(config.env_files))
 
@@ -318,6 +341,8 @@ def overlay(
         or _expand(os.environ.get('KEENV_KEYFILE'))
         or settings.keyfile,
         ask_password=ask_password or settings.ask_password,
+        update_check=settings.update_check
+        and not os.environ.get(NO_UPDATE_CHECK),
     )
 
 
@@ -333,7 +358,25 @@ def build(
     The paths given beat `env_files`, which beats ./.env; of several files
     the later one wins, its `# keenv:` directives included.
     """
-    plan = load_config(config_path)
+    return explain(config_path, env_paths, vault, keyfile, ask_password)[0]
+
+
+def explain(
+    config_path: Path,
+    env_paths: list[Path] | None = None,
+    vault: Path | None = None,
+    keyfile: Path | None = None,
+    ask_password: bool = False,
+) -> tuple[Plan, dict[str, str]]:
+    """build(), and the layer each setting was last taken from."""
+    sources = dict.fromkeys(DIRECTIVES, 'default')
+    sources.update(dict.fromkeys(defaults.load()[1], str(defaults.path())))
+    config = _read_config(config_path)
+    if config is not None:
+        given = config.model_fields_set & set(DIRECTIVES)
+        sources.update(dict.fromkeys(given, str(config_path)))
+
+    plan = load_config(config_path, base())
     bindings = dict(plan.bindings)
     origins = dict(plan.origins)
 
@@ -344,9 +387,21 @@ def build(
         from_env.update(layer)
         directives.update(found)
         origins.update({name: str(path) for name in layer})
+        sources.update(dict.fromkeys(found, str(path)))
     bindings.update(from_env)
+
+    for name, variable, flag in (
+        ('vault', 'KEENV_VAULT', vault),
+        ('keyfile', 'KEENV_KEYFILE', keyfile),
+        ('ask_password', None, ask_password),
+        ('update_check', NO_UPDATE_CHECK, None),
+    ):
+        if variable and os.environ.get(variable):
+            sources[name] = variable
+        if flag:
+            sources[name] = 'the command line'
 
     settings = overlay(
         plan.settings._replace(**directives), vault, keyfile, ask_password,
     )
-    return Plan(settings, bindings, origins, plan.env_files)
+    return Plan(settings, bindings, origins, plan.env_files), sources

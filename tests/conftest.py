@@ -14,6 +14,17 @@ SECRET_KEY = 'r2-secret-access-key'
 TOKEN = 'a-custom-attribute'
 
 
+@pytest.fixture(name='isolated', autouse=True)
+def isolated_fixture(tmp_path, monkeypatch):
+    """Keep the user's own global config and cache out, and PyPI unasked."""
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'xdg-config'))
+    monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'xdg-cache'))
+    monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
+    monkeypatch.setenv('KEENV_NO_UPDATE_CHECK', '1')
+    monkeypatch.delenv('KEENV_VAULT', raising=False)
+    monkeypatch.delenv('KEENV_KEYFILE', raising=False)
+
+
 @pytest.fixture(name='keyfile')
 def keyfile_fixture(tmp_path):
     path = tmp_path / 'oberon.keyx'

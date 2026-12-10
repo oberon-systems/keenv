@@ -9,14 +9,19 @@ from importlib.metadata import version
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import agent, completion, conf, doctor, paint, windows
+from . import (
+    agent, completion, conf, defaults, doctor, paint, scaffold, update,
+    windows,
+)
 from .config import (
     DEFAULT_CONFIG,
     DEFAULT_ENV,
+    DIRECTIVES,
     Binding,
     Plan,
     Settings,
     build,
+    explain,
     overlay,
 )
 from .secret import hide, seal, unseal, wipe
@@ -41,6 +46,8 @@ WINDOWS = sys.platform == 'win32'
 
 # Long enough to read the line and still Ctrl-C out of an unwanted run.
 SKIP_PAUSE = 2
+
+CONFIG_OPERATIONS = ('show', 'path', 'get', 'set', 'unset')
 
 ACTIONS = (
     ('run', 'run a command with the resolved environment'),
@@ -119,6 +126,48 @@ def _parser() -> argparse.ArgumentParser:
         help='install Tab completion for SHELL (the login shell by default)',
     )
     sub.add_argument('shell', nargs='?', choices=completion.SHELLS)
+
+    sub = subparsers.add_parser(
+        'config',
+        help='show the settings and where each comes from, or change the '
+             'global defaults',
+    )
+    sub.add_argument(
+        'operation', nargs='?', default='show', choices=CONFIG_OPERATIONS,
+    )
+    sub.add_argument('key', nargs='?', help=', '.join(defaults.KEYS))
+    sub.add_argument('value', nargs='?', help='the value for set')
+    sub.add_argument(
+        '-c', '--config', type=Path, default=DEFAULT_CONFIG,
+        help=f'keenv.yaml to read for show (default: {DEFAULT_CONFIG})',
+    )
+    sub.add_argument(
+        '-e', '--env', type=Path, action='append', default=None,
+        help=f'.env to read for show, repeatable (default: {DEFAULT_ENV})',
+    )
+    sub.add_argument(
+        '--no-color', action='store_true',
+        help='print without colour, as a pipe or NO_COLOR already does',
+    )
+
+    sub = subparsers.add_parser(
+        'init', help='write a first keenv.yaml, or a .env with --env',
+    )
+    sub.add_argument(
+        '--env', action='store_true', dest='as_env',
+        help=f'write {DEFAULT_ENV} instead of {DEFAULT_CONFIG}',
+    )
+    sub.add_argument(
+        '--vault', default=None, help='the database, instead of asking',
+    )
+    sub.add_argument(
+        '--keyfile', default=None,
+        help='the key file, instead of asking; empty for none',
+    )
+    sub.add_argument(
+        '--no-color', action='store_true',
+        help='print without colour, as a pipe or NO_COLOR already does',
+    )
 
     subparsers.add_parser('version', help='print the version of keenv')
 
@@ -245,7 +294,8 @@ def _unlock(path: Path, keyfile: Path | None, ttl: int, ask: bool) -> Vault:
 
 def _open(settings: Settings, spawning: bool) -> Vault:
     """Open the database, through the agent when the config asks for it."""
-    path, keyfile, ttl, ask = settings
+    path, keyfile = settings.vault, settings.keyfile
+    ttl, ask = settings.ttl, settings.ask_password
     if not ttl:
         return _plain(path, keyfile, ask)
     if WINDOWS:
@@ -291,6 +341,7 @@ def _open_for(plan: Plan, spawning: bool) -> Vault | None:
         raise ValueError(
             'no vault: name it in keenv.yaml, in KEENV_VAULT or with --vault',
         )
+    update.notify(plan.settings)
     return _open(plan.settings, spawning)
 
 
@@ -511,6 +562,71 @@ def _conf(template_path: Path, vault: Path | None, keyfile: Path | None,
     return 0
 
 
+def _shown(value: Path | int | bool | None) -> str:
+    if value is None:
+        return '-'
+    if isinstance(value, bool):
+        return 'yes' if value else 'no'
+    return str(value)
+
+
+def _config(options: argparse.Namespace) -> int:
+    """Show every setting with its layer, or change the global config."""
+    operation, key, value = options.operation, options.key, options.value
+    if operation == 'path':
+        print(defaults.path())
+        return 0
+    if operation == 'show':
+        plan, sources = explain(options.config, options.env)
+        out = sys.stdout
+        for name in DIRECTIVES:
+            print(' '.join((
+                paint.bright(f'{name:<13}', out),
+                paint.plain(f'{_shown(getattr(plan.settings, name)):<40}',
+                            out),
+                paint.dim(sources[name], out),
+            )))
+        return 0
+    if key is None:
+        paint.error(f'keenv config {operation} needs a setting: '
+                    + ', '.join(defaults.KEYS))
+        return USAGE_ERROR
+    if operation == 'get':
+        print(_shown(defaults.get(key)))
+        return 0
+    if operation == 'set':
+        if value is None:
+            paint.error(f'keenv config set {key} needs a value')
+            return USAGE_ERROR
+        where = defaults.set_value(key, value)
+        print(paint.good(f'keenv: {key} set in {where}', sys.stdout))
+        return 0
+    if defaults.unset(key):
+        print(paint.good(f'keenv: {key} dropped from {defaults.path()}',
+                         sys.stdout))
+    else:
+        paint.warn(f'keenv: {key} is not in {defaults.path()}')
+    return 0
+
+
+def _init(options: argparse.Namespace) -> int:
+    target = DEFAULT_ENV if options.as_env else DEFAULT_CONFIG
+    written = scaffold.init(
+        target, options.as_env, options.vault, options.keyfile,
+    )
+    print(paint.good(f'keenv: wrote {written}, now add the variables',
+                     sys.stdout))
+    return 0
+
+
+def _version_settings() -> Settings:
+    """What `version` goes by: the files here if they read, else defaults."""
+    try:
+        return build(DEFAULT_CONFIG).settings
+    except ValueError:
+        return Settings(None, None)
+
+
 def _windows(options: argparse.Namespace, given: list[str],
              command: list[str]) -> int:
     """run and check only: no agent, no conf, and no exec to lean on.
@@ -564,11 +680,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if options.action == 'version':
         print(f"keenv, version {version('keenv')}")
+        if update.audible():
+            update.notify(_version_settings())
         return 0
 
     try:
         if options.action == 'completion':
             return _completion(options.shell)
+        if options.action == 'config':
+            return _config(options)
+        if options.action == 'init':
+            return _init(options)
         if WINDOWS:
             return _windows(options, given, command)
 

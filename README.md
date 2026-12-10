@@ -109,6 +109,19 @@ client with everything this README describes.
 
 ## Configuration
 
+`keenv init` writes a first `keenv.yaml` in the current directory, or a `.env`
+with `--env`. It asks for the path to the database and for a key file, and
+leaves a commented example variable to copy. It never overwrites a file that
+is already there:
+
+```bash
+keenv init
+keenv init --env --vault ~/Dropbox/oberon.kdbx --keyfile ''
+```
+
+`--vault` and `--keyfile` answer the questions instead, and an empty
+`--keyfile` means none.
+
 `keenv` reads two files, both optional. `keenv.yaml` names the database and
 maps environment variables onto entries:
 
@@ -194,12 +207,14 @@ The layers apply in this order, each one overriding the last:
 
 | Layer | Set by |
 | :--- | :--- |
+| the global config | `~/.config/keenv/config.yaml` |
 | `keenv.yaml` | `-c`, default `./keenv.yaml` |
 | `.env` | `env_files:`, then `-e`, default `./.env` |
 | the database path | `vault:`, `# keenv: vault`, `KEENV_VAULT`, `--vault` |
 | the key file path | `keyfile:`, `# keenv: keyfile`, `KEENV_KEYFILE`, `--keyfile` |
 | a password as well as the key file | `ask_password:`, `# keenv: ask_password`, `--ask-password` |
 | the agent's TTL | `ttl:`, then `# keenv: ttl` |
+| the new release notice | `update_check:`, `# keenv: update_check`, `KEENV_NO_UPDATE_CHECK` |
 
 A file that is not there is an empty layer, not an error. Having nothing to
 resolve after both layers is an error.
@@ -229,6 +244,57 @@ can start remembering your master password.
 `keenv.yaml` is validated against a
 [pydantic](https://docs.pydantic.dev/) model that rejects keys it does not
 know, so `vualt:` is reported as a mistake rather than quietly ignored.
+
+### The global config
+
+The global config holds your defaults, under every `keenv.yaml` and `.env`.
+It lives in `$XDG_CONFIG_HOME/keenv/config.yaml`, which is
+`~/.config/keenv/config.yaml` by default and `%APPDATA%\keenv\config.yaml` on
+Windows. It takes `vault`, `keyfile`, `ask_password` and `update_check`:
+
+```yaml
+vault: ~/Dropbox/oberon.kdbx
+keyfile: ~/.keys/oberon.keyx
+update_check: false
+```
+
+It is validated on every read, more strictly than `keenv.yaml`. An unknown
+key, a value of the wrong kind or a relative path is an error, since the file
+is read from every directory. `ttl` is refused there: only a file of the
+project can start remembering your master password. `env` is refused too,
+because variables belong to a project.
+
+`keenv config` shows every setting, its value and the layer it came from, for
+the current directory or for `-c` and `-e`:
+
+```bash
+keenv config
+```
+
+Expected output:
+
+```text
+vault         /home/you/Dropbox/oberon.kdbx            /home/you/.config/keenv/config.yaml
+keyfile       -                                        default
+ttl           300                                      keenv.yaml
+ask_password  no                                       default
+update_check  yes                                      default
+```
+
+`get`, `set` and `unset` read and change the global config, and `path` prints
+where it is:
+
+```bash
+keenv config set vault ~/Dropbox/oberon.kdbx
+keenv config get vault
+keenv config unset vault
+keenv config path
+```
+
+`set` changes the line of that key and keeps every other line and comment as
+it was. It checks the whole resulting file first and writes nothing when the
+result would be refused. `unset` drops any key, a mistyped one included.
+`keenv.yaml` is never changed by `keenv config`.
 
 ## Usage
 
@@ -417,6 +483,30 @@ file, when `NO_COLOR` is set to anything, when `TERM` is `dumb`, and when
 
 ```bash
 keenv check --no-color
+```
+
+### New releases
+
+`keenv` checks [PyPI](https://pypi.org/project/keenv/) once a day and tells
+you on stderr when a newer release is out:
+
+```text
+keenv: 0.8.0 is out, this is 0.7.1: pip install -U keenv
+```
+
+The check runs in a process of its own, and the answer is kept in
+`$XDG_CACHE_HOME/keenv/latest.json`, by default under `~/.cache`. No run waits
+for the network, and the notice appears from the run after the check. It
+appears in `keenv version` and just before the database is opened.
+
+The notice stays quiet while an agent holds the database, so it does not come
+with every PIN. It also stays quiet off a terminal, when `CI` is set, and in
+the completion scripts. To turn it off, set `update_check: false` in the global
+config or in `keenv.yaml`, `# keenv: update_check no` in a `.env`, or
+`KEENV_NO_UPDATE_CHECK` in the environment:
+
+```bash
+keenv config set update_check no
 ```
 
 ## Remembering the password
