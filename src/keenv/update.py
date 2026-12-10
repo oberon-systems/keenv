@@ -56,7 +56,11 @@ def refresh() -> None:
     request = urllib.request.Request(
         URL, headers={'User-Agent': f"keenv/{version('keenv')}"},
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+    # A constant https URL: no file:/ or custom scheme can reach urlopen.
+    opened = urllib.request.urlopen(  # nosec B310
+        request, timeout=TIMEOUT,
+    )
+    with opened as answer:
         latest = json.load(answer)['info']['version']
     _write({'checked': time.time(), 'latest': str(latest)})
 
