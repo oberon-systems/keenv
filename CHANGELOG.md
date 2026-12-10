@@ -1,3 +1,13 @@
+## 0.8.0 (2026-12-10)
+
+### Features
+
+- **cli**: tell about a newer release, add a global config, config and init
+
+### Bug Fixes
+
+- **update**: mark the constant PyPI urlopen as safe for bandit
+
 ## 0.7.1 (2026-12-09)
 
 ### Bug Fixes
